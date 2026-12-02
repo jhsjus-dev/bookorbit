@@ -281,7 +281,7 @@ export function useFoliate(
         if (!shouldRestoreByFraction) scalePublisherFontSizes(book)
         await view.open(book as never)
       } else {
-        const mimeType = format === 'pdf' ? 'application/pdf' : 'application/zip'
+        const mimeType = format === 'pdf' ? 'application/pdf' : format === 'txt' ? 'text/plain; charset=utf-8' : 'application/zip'
         const ext = format === 'pdf' ? 'pdf' : format === 'cbz' ? 'cbz' : format
         const res = await api(`/api/v1/books/files/${fileId}/serve`)
         if (!res.ok) throw new Error(`Failed to fetch book file: ${res.status}`)

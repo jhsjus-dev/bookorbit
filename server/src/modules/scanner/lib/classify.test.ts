@@ -3,7 +3,7 @@ import { classifyFile, isPrimaryFormat, isAudioFormat, AUDIO_FORMATS, DEFAULT_FO
 // ── PRIMARY FORMATS ───────────────────────────────────────────────────────────
 
 describe('classifyFile — primary formats', () => {
-  it.each(['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'mobi', 'azw3', 'azw', 'fb2', 'djvu'])('classifies .%s as primary', (ext) => {
+  it.each(['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'mobi', 'azw3', 'azw', 'fb2', 'djvu', 'txt'])('classifies .%s as primary', (ext) => {
     const result = classifyFile(`/books/Author/Book/book.${ext}`);
     expect(result).toEqual({ format: ext, role: 'content' });
   });
@@ -63,7 +63,7 @@ describe('classifyFile — metadata files', () => {
 
 describe('classifyFile — supplementary', () => {
   it('classifies unknown extensions as supplementary', () => {
-    expect(classifyFile('/books/Book/readme.txt').role).toBe('supplement');
+    expect(classifyFile('/books/Book/readme.md').role).toBe('supplement');
     expect(classifyFile('/books/Book/notes.md').role).toBe('supplement');
     expect(classifyFile('/books/Book/data.xml').role).toBe('supplement');
   });
@@ -93,7 +93,8 @@ describe('isPrimaryFormat', () => {
   it('returns false for non-primary files', () => {
     expect(isPrimaryFormat('/path/cover.jpg')).toBe(false);
     expect(isPrimaryFormat('/path/book.opf')).toBe(false);
-    expect(isPrimaryFormat('/path/readme.txt')).toBe(false);
+    expect(isPrimaryFormat('/path/readme.md')).toBe(false);
+    expect(isPrimaryFormat('/path/book.txt')).toBe(true);
   });
 
   it('is case-insensitive', () => {
@@ -179,7 +180,7 @@ describe('FILE_ROLES contract', () => {
     ['metadata nfo', '/books/Book/info.nfo'],
     ['named cover', '/books/Book/cover.jpg'],
     ['unnamed image', '/books/Book/photo.jpg'],
-    ['unknown extension', '/books/Book/readme.txt'],
+    ['unknown extension', '/books/Book/readme.rar'],
     ['no extension', '/books/Book/RELEASE'],
   ];
 
