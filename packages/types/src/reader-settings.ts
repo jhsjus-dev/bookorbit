@@ -23,6 +23,7 @@ export const READER_OPENABLE_FORMATS = new Set([
   "azw3",
   "azw",
   "fb2",
+  "txt",
   // pdf reader
   "pdf",
   // comic reader

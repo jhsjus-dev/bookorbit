@@ -85,12 +85,13 @@ export class UploadValidatorService {
   async validateContent(absolutePath: string, format: string): Promise<void> {
     const handle = await open(absolutePath, 'r');
     try {
-      // TXT is checked in full; other formats retain the existing 512-byte check.
-      const size = format === 'txt' ? (await handle.stat()).size : CONTENT_SIGNATURE_BYTES;
-      const header = Buffer.alloc(size);
+      // Read only a bounded sample; TXT validation must not load a multi-GB file.
+      const fileSize = (await handle.stat()).size;
+      const header = Buffer.alloc(CONTENT_SIGNATURE_BYTES);
       const { bytesRead } = await handle.read(header, 0, header.length, 0);
       const bytes = header.subarray(0, bytesRead);
-      if (!matchesFormatSignature(bytes, format)) {
+      const isComplete = bytesRead === fileSize;
+      if (!matchesFormatSignature(bytes, format, isComplete)) {
         throw uploadError.invalidContent(`File contents do not match the .${format} format`);
       }
     } finally {
@@ -99,7 +100,7 @@ export class UploadValidatorService {
   }
 }
 
-function matchesFormatSignature(bytes: Buffer, format: string): boolean {
+function matchesFormatSignature(bytes: Buffer, format: string, isComplete = true): boolean {
   if (bytes.length === 0) return false;
   const ascii = bytes.toString('ascii');
   switch (format) {
@@ -135,7 +136,7 @@ function matchesFormatSignature(bytes: Buffer, format: string): boolean {
     case 'mp3':
       return ascii.startsWith('ID3') || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0);
     case 'txt':
-      return isTextContent(bytes);
+      return isTextContent(bytes, isComplete);
     default:
       return false;
   }
@@ -143,7 +144,7 @@ function matchesFormatSignature(bytes: Buffer, format: string): boolean {
 
 
 /** Recognises common text encodings while rejecting empty and binary-looking content. */
-function isTextContent(bytes: Buffer): boolean {
+function isTextContent(bytes: Buffer, isComplete: boolean): boolean {
   if (bytes.length === 0) return false;
 
   let encoding: string;
@@ -169,8 +170,8 @@ function isTextContent(bytes: Buffer): boolean {
 
   try {
     const decoder = new TextDecoder(encoding, { fatal: true });
-    const text = decoder.decode(content);
-    if (isReadableText(text)) return true;
+    const text = decoder.decode(content, { stream: !isComplete });
+    if (text.length > 0 && isReadableText(text)) return true;
   } catch {
     // Try EUC-KR below for legacy Korean text files.
   }
@@ -178,8 +179,8 @@ function isTextContent(bytes: Buffer): boolean {
   if (encoding !== 'utf-8') return false;
 
   try {
-    const text = new TextDecoder('euc-kr', { fatal: true }).decode(content);
-    return isReadableText(text);
+    const text = new TextDecoder('euc-kr', { fatal: true }).decode(content, { stream: !isComplete });
+    return text.length > 0 && isReadableText(text);
   } catch {
     return false;
   }
