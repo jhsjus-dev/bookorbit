@@ -39,7 +39,7 @@ export const libraries = pgTable(
     formatPriority: jsonb('format_priority')
       .$type<string[]>()
       .notNull()
-      .default(['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'mobi', 'azw3', 'azw', 'fb2', 'm4b', 'mp3', 'm4a', 'opus', 'ogg', 'flac']),
+      .default(['epub', 'pdf', 'cbz', 'cbr', 'cb7', 'mobi', 'azw3', 'azw', 'fb2', 'm4b', 'mp3', 'm4a', 'opus', 'ogg', 'flac', 'txt']),
     allowedFormats: jsonb('allowed_formats').$type<string[]>().notNull().default([]),
     organizationMode: varchar('organization_mode', { length: 20 }).notNull().default('book_per_folder'),
     addedAtSource: varchar('added_at_source', { length: 20 }).$type<AddedAtSource>().notNull().default('imported'),

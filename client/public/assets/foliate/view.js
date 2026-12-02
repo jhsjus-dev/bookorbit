@@ -189,6 +189,9 @@ export const makeBook = async (file) => {
     const pdfModule = './pdf.js'
     const { makePDF } = await import(pdfModule)
     book = await makePDF(file)
+  } else if (/\.txt$/i.test(file.name || '') || file.type?.startsWith('text/plain')) {
+    const { makeTXT } = await import('./txt.js')
+    book = await makeTXT(file)
   } else {
     const { isMOBI, MOBI } = await import('./mobi.js')
     if (await isMOBI(file)) {

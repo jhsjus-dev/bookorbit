@@ -28,6 +28,7 @@ export const DEFAULT_FORMAT_PRIORITY = [
   "opus",
   "ogg",
   "flac",
+  "txt",
 ] as const;
 
 export type AccessLevel = "viewer" | "editor" | "owner";

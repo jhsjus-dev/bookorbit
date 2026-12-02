@@ -164,6 +164,40 @@ describe('UploadValidatorService', () => {
       }
     });
 
+    it.each([
+      ['UTF-8', Buffer.from('한글 텍스트입니다.', 'utf8')],
+      ['UTF-8 BOM', Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('한글 텍스트입니다.', 'utf8')])],
+      ['UTF-16 LE BOM', Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('한글 텍스트입니다.', 'utf16le')])],
+      ['UTF-16 BE BOM', Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from('한글 텍스트입니다.', 'utf16le').swap16()])],
+      ['EUC-KR', Buffer.from([0xc7, 0xd1, 0xb1, 0xdb, 0x20, 0xc5, 0xd7, 0xbd, 0xba, 0xc6, 0xae])],
+    ])('accepts TXT content encoded as %s', async (_encoding, contents) => {
+      const directory = await mkdtemp(join(tmpdir(), 'bookorbit-txt-test-'));
+      const path = join(directory, 'book.txt');
+      try {
+        await writeFile(path, contents);
+        await expect(service.validateContent(path, 'txt')).resolves.toBeUndefined();
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+
+    it.each([
+      ['empty', Buffer.alloc(0)],
+      ['BOM-only', Buffer.from([0xef, 0xbb, 0xbf])],
+      ['binary', Buffer.from([0x00, 0x01, 0x02, 0x03, 0x7f, 0x00, 0xff])],
+    ])('rejects %s TXT content', async (_label, contents) => {
+      const directory = await mkdtemp(join(tmpdir(), 'bookorbit-txt-test-'));
+      const path = join(directory, 'book.txt');
+      try {
+        await writeFile(path, contents);
+        await expect(service.validateContent(path, 'txt')).rejects.toMatchObject({
+          response: { errorCode: 'UPLOAD_CONTENT_INVALID' },
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+
     it('rejects an empty or spoofed file even when its extension is valid', async () => {
       const directory = await mkdtemp(join(tmpdir(), 'bookorbit-signature-test-'));
       const path = join(directory, 'book.epub');
