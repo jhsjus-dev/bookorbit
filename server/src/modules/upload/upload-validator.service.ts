@@ -85,7 +85,9 @@ export class UploadValidatorService {
   async validateContent(absolutePath: string, format: string): Promise<void> {
     const handle = await open(absolutePath, 'r');
     try {
-      const header = Buffer.alloc(CONTENT_SIGNATURE_BYTES);
+      // TXT is checked in full; other formats retain the existing 512-byte check.
+      const size = format === 'txt' ? (await handle.stat()).size : CONTENT_SIGNATURE_BYTES;
+      const header = Buffer.alloc(size);
       const { bytesRead } = await handle.read(header, 0, header.length, 0);
       const bytes = header.subarray(0, bytesRead);
       if (!matchesFormatSignature(bytes, format)) {
@@ -132,7 +134,53 @@ function matchesFormatSignature(bytes: Buffer, format: string): boolean {
       return bytes.length >= 12 && ascii.slice(4, 8) === 'ftyp';
     case 'mp3':
       return ascii.startsWith('ID3') || (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0);
+    case 'txt':
+      return isTextContent(bytes);
     default:
       return false;
+  }
+}
+
+
+/** Recognises common text encodings while rejecting empty and binary-looking content. */
+function isTextContent(bytes: Buffer): boolean {
+  if (bytes.length === 0) return false;
+
+  let encoding: string;
+  let content = bytes;
+
+  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
+    encoding = 'utf-16le';
+    content = bytes.subarray(2);
+  } else if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    encoding = 'utf-16be';
+    content = bytes.subarray(2);
+  } else {
+    if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+      content = bytes.subarray(3);
+    }
+    encoding = 'utf-8';
+  }
+
+  if (content.length === 0) return false;
+
+  const isReadableText = (text: string): boolean =>
+    !/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(text);
+
+  try {
+    const decoder = new TextDecoder(encoding, { fatal: true });
+    const text = decoder.decode(content);
+    if (isReadableText(text)) return true;
+  } catch {
+    // Try EUC-KR below for legacy Korean text files.
+  }
+
+  if (encoding !== 'utf-8') return false;
+
+  try {
+    const text = new TextDecoder('euc-kr', { fatal: true }).decode(content);
+    return isReadableText(text);
+  } catch {
+    return false;
   }
 }
