@@ -92,6 +92,7 @@ const BOOK_MIME_TYPES: Record<string, string> = {
   azw: 'application/vnd.amazon.ebook',
   azw3: 'application/vnd.amazon.ebook',
   fb2: 'application/x-fictionbook+xml',
+  txt: 'text/plain; charset=utf-8',
   cbz: 'application/vnd.comicbook+zip',
   cbr: 'application/vnd.comicbook-rar',
   cb7: 'application/x-cb7',

@@ -54,18 +54,16 @@ function splitText(text) {
   return chunks.length ? chunks : ['']
 }
 
-export const makeTXT = async (blob) => {
-  const text = await decodeText(blob)
-  const title = (blob.name || 'Text document').replace(/\.txt$/i, '')
-  const urls = []
+function sectionTitle(title, index) {
+  return index === 0 ? title : `${title} — ${index + 1}`
+}
 
-  const sectionData = splitText(text).map((chunk, index) => {
-    const heading = sectionDataTitle(title, index)
-    const html = `<!DOCTYPE html>
+function makeHTML(title, chunk) {
+  return `<!DOCTYPE html>
 <html xmlns="http://www.w3.org/1999/xhtml">
 <head>
 <meta charset="utf-8"/>
-<title>${escapeHTML(heading)}</title>
+<title>${escapeHTML(title)}</title>
 <style>
 body { white-space: pre-wrap; overflow-wrap: anywhere; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: inherit; font-weight: inherit; font-style: inherit; }
@@ -73,23 +71,40 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: inherit; font-w
 </head>
 <body><pre>${escapeHTML(chunk)}</pre></body>
 </html>`
-    const url = URL.createObjectURL(new Blob([html], { type: MIME }))
-    urls.push(url)
+}
+
+export const makeTXT = async (blob) => {
+  const text = await decodeText(blob)
+  const title = (blob.name || 'Text document').replace(/\.txt$/i, '')
+  const chunks = splitText(text)
+
+  const sections = chunks.map((chunk, index) => {
+    const heading = sectionTitle(title, index)
+    let url = null
 
     return {
-      title: heading,
-      load: () => url,
-      createDocument: () => new DOMParser().parseFromString(html, MIME),
+      id: index,
+      load: () => {
+        if (!url) {
+          const html = makeHTML(heading, chunk)
+          url = URL.createObjectURL(new Blob([html], { type: MIME }))
+        }
+        return url
+      },
+      unload: () => {
+        if (url) {
+          URL.revokeObjectURL(url)
+          url = null
+        }
+      },
+      createDocument: () =>
+        new DOMParser().parseFromString(makeHTML(heading, chunk), MIME),
       size: chunk.length,
       linear: 'yes',
     }
   })
 
-  function sectionDataTitle(bookTitle, index) {
-    return index === 0 ? bookTitle : `${bookTitle} — ${index + 1}`
-  }
-
-  const book = {
+  return {
     metadata: {
       title,
       identifier: null,
@@ -97,15 +112,9 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: inherit; font-w
       author: [],
       description: null,
     },
-    sections: sectionData.map((section, index) => ({
-      id: index,
-      load: section.load,
-      createDocument: section.createDocument,
-      size: section.size,
-      linear: section.linear,
-    })),
-    toc: sectionData.map((section, index) => ({
-      label: section.title,
+    sections,
+    toc: chunks.map((_, index) => ({
+      label: sectionTitle(title, index),
       href: String(index),
       subitems: null,
     })),
@@ -118,8 +127,6 @@ pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: inherit; font-w
     },
     splitTOCHref: (href) => href?.split('#').map(Number) ?? [],
     getTOCFragment: (doc, id) => doc.getElementById(id),
-    destroy: () => urls.forEach((url) => URL.revokeObjectURL(url)),
+    destroy: () => sections.forEach((section) => section.unload()),
   }
-
-  return book
 }
