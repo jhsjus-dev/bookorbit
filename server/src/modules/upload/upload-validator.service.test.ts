@@ -182,6 +182,32 @@ describe('UploadValidatorService', () => {
     });
 
     it.each([
+      ['UTF-8', Buffer.concat([Buffer.alloc(511, 0x41), Buffer.from('한글 텍스트', 'utf8')])],
+      ['EUC-KR', Buffer.concat([Buffer.from([0xb0, 0xa1]), Buffer.alloc(509, 0x41), Buffer.from([0xb1, 0xdb])])],
+    ])('accepts a valid %s character crossing the 512-byte sample boundary', async (_label, contents) => {
+      const directory = await mkdtemp(join(tmpdir(), 'bookorbit-txt-boundary-test-'));
+      const path = join(directory, 'book.txt');
+      try {
+        await writeFile(path, contents);
+        await expect(service.validateContent(path, 'txt')).resolves.toBeUndefined();
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+
+    it('rejects a truncated UTF-8 character at the actual end of the file', async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'bookorbit-txt-boundary-test-'));
+      const path = join(directory, 'book.txt');
+      try {
+        await writeFile(path, Buffer.concat([Buffer.alloc(511, 0x41), Buffer.from([0xed])]));
+        await expect(service.validateContent(path, 'txt')).rejects.toMatchObject({
+          response: { errorCode: 'UPLOAD_CONTENT_INVALID' },
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+    it.each([
       ['empty', Buffer.alloc(0)],
       ['BOM-only', Buffer.from([0xef, 0xbb, 0xbf])],
       ['binary', Buffer.from([0x00, 0x01, 0x02, 0x03, 0x7f, 0x00, 0xff])],

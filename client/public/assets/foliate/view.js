@@ -425,6 +425,12 @@ export class View extends HTMLElement {
     }
   }
 
+  destroy() {
+    this.close()
+    this.book?.destroy?.()
+    this.book = null
+  }
+
   close() {
     this.renderer?.destroy()
     this.renderer?.remove()
