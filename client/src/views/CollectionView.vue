@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue'
+import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { toast } from 'vue-sonner'
@@ -182,6 +182,21 @@ watch(collectionId, async () => {
   await retryCollectionLoad()
 })
 
+
+function handleGlobalCollectionMembershipChanged(event: Event) {
+  const detail = (event as CustomEvent<{ collectionIds?: number[] }>).detail
+  const id = collectionId.value
+  if (id == null || !detail?.collectionIds?.includes(id)) return
+  void retryCollectionLoad()
+}
+
+onMounted(() => {
+  window.addEventListener('bookorbit:collection-membership-changed', handleGlobalCollectionMembershipChanged)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('bookorbit:collection-membership-changed', handleGlobalCollectionMembershipChanged)
+})
 defineOptions({ name: 'CollectionView' })
 </script>
 

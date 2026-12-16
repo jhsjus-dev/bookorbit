@@ -161,7 +161,12 @@ async function handleCollectionAction(collection: Collection) {
 }
 
 function handleDone() {
-  if (changedCollectionIds.value.size > 0) emit('done')
+  if (changedCollectionIds.value.size > 0) {
+    window.dispatchEvent(new CustomEvent('bookorbit:collection-membership-changed', {
+      detail: { collectionIds: [...changedCollectionIds.value] },
+    }))
+    emit('done')
+  }
   emit('update:open', false)
 }
 
