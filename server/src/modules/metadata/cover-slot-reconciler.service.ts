@@ -99,8 +99,15 @@ export class CoverSlotReconciler implements OnModuleDestroy {
     if (!input) return { libraryId: null, changed: false, filled: [] };
     const { context, sources } = input;
     const changed = await this.settleDormancy(context, options);
-    const needed = COVER_MEDIA.filter((medium) => this.needsFill(context, medium, options.filesChanged === true));
-    const filled = needed.length > 0 ? await this.fill(context, sources.files, sources.formatPriority, needed, options) : [];
+    const folderImages = await this.loadFolderImages(context.bookId, sources.files);
+    const hasFolderImages = folderImages.length > 0;
+    const needed = COVER_MEDIA.filter((medium) =>
+      this.needsFill(context, medium, options.filesChanged === true, hasFolderImages),
+    );
+    const filled =
+      needed.length > 0
+        ? await this.fill(context, sources.files, sources.formatPriority, needed, options, folderImages)
+        : [];
     return { libraryId: context.libraryId, changed: changed || filled.length > 0, filled };
   }
 
@@ -163,11 +170,18 @@ export class CoverSlotReconciler implements OnModuleDestroy {
     return changed;
   }
 
-  private needsFill(context: BookCoverContext, medium: CoverMedium, filesChanged: boolean): boolean {
+  private needsFill(
+    context: BookCoverContext,
+    medium: CoverMedium,
+    filesChanged: boolean,
+    hasFolderImages: boolean,
+  ): boolean {
     if (!this.isPresent(context, medium)) return false;
     if (context.lockedFields.includes(medium === 'ebook' ? 'cover' : 'audioCover')) return false;
     const slot = context.slots.find((candidate) => candidate.medium === medium);
     if (!slot) return true;
+    if (slot.source === 'custom') return false;
+    if (hasFolderImages && slot.source === 'extracted' && slot.origin !== 'folder_image') return true;
     return filesChanged && slot.source === 'extracted' && slot.origin === 'folder_image';
   }
 
@@ -177,31 +191,31 @@ export class CoverSlotReconciler implements OnModuleDestroy {
     formatPriority: readonly string[],
     needed: readonly CoverMedium[],
     options: CoverReconcileOptions,
+    images: readonly LoadedFolderImage[],
   ): Promise<CoverMedium[]> {
     const filled: CoverMedium[] = [];
-    const withoutEmbeddedArt: CoverMedium[] = [];
-    const embeddedSources = selectEmbeddedCoverSources(files, formatPriority);
-
-    for (const medium of needed) {
-      const source = embeddedSources[medium];
-      const bytes = source ? await this.extractEmbedded(context.bookId, source, medium) : null;
-      if (!bytes) {
-        withoutEmbeddedArt.push(medium);
-        continue;
-      }
-      if (await this.save(context.bookId, medium, bytes, 'embedded', options)) filled.push(medium);
-    }
-
-    if (withoutEmbeddedArt.length === 0) return filled;
-    const images = await this.loadFolderImages(context.bookId, files);
-    const assignments = assignFolderImages(images, withoutEmbeddedArt, {
+    const withoutFolderImage: CoverMedium[] = [];
+    const assignments = assignFolderImages(images, needed, {
       bothMedia: context.media.hasEbook && context.media.hasAudio,
       squareOnlyAudio: !hasAudioFiles(files),
       primaryMedium: this.primaryMedium(context, files),
     });
-    for (const [medium, image] of assignments) {
+
+    for (const medium of needed) {
+      const image = assignments.get(medium);
+      if (!image) {
+        withoutFolderImage.push(medium);
+        continue;
+      }
       const loaded = images.find((candidate) => candidate.path === image.path)!;
       if (await this.save(context.bookId, medium, loaded.bytes, 'folder_image', options)) filled.push(medium);
+    }
+
+    const embeddedSources = selectEmbeddedCoverSources(files, formatPriority);
+    for (const medium of withoutFolderImage) {
+      const source = embeddedSources[medium];
+      const bytes = source ? await this.extractEmbedded(context.bookId, source, medium) : null;
+      if (bytes && (await this.save(context.bookId, medium, bytes, 'embedded', options))) filled.push(medium);
     }
     return filled;
   }
@@ -218,7 +232,12 @@ export class CoverSlotReconciler implements OnModuleDestroy {
         origin,
         overwrite: false,
         backfill: options.backfill,
-        fill: { replaceOrigins: ['folder_image'] },
+        fill: {
+          replaceOrigins:
+            origin === 'folder_image'
+              ? ['embedded', 'provider', 'opf', 'legacy', 'folder_image']
+              : [],
+        },
         skipIfUnchanged: true,
       });
     } catch (error) {

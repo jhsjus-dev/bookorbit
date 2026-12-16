@@ -336,13 +336,13 @@ describe('CoverSlotReconciler on real files', () => {
     expect(shapeOf(bookId, 'audio')).toBe('folder_image:400x600');
   });
 
-  it('keeps the audio slot of a read-along EPUB empty, because the EPUB art is the book cover', async () => {
+  it('uses a portrait folder cover for a read-along EPUB but keeps the audio slot empty', async () => {
     const bookId = nextBookId++;
     repository.addBook(bookId, withOverlay(await folder({ 'book.epub': 'epub', 'cover.jpg': 'portrait' })));
 
     await reconciler.reconcile(bookId);
 
-    expect(shapeOf(bookId, 'ebook')).toBe('embedded:200x300');
+    expect(shapeOf(bookId, 'ebook')).toBe('folder_image:400x600');
     expect(shapeOf(bookId, 'audio')).toBeNull();
   });
 
@@ -457,7 +457,7 @@ describe('CoverSlotReconciler on real files', () => {
     expect(shapeOf(bookId, 'audio')).toBeNull();
   });
 
-  it('replaces folder-image art with embedded art that appears later, and rewrites nothing when nothing changed', async () => {
+  it('preserves folder-image art when embedded art appears later, and rewrites nothing when nothing changed', async () => {
     const bookId = nextBookId++;
     const files = await folder({ '01.mp3': 'mp3', 'folder.jpg': 'square' });
     repository.addBook(bookId, files);
@@ -471,7 +471,7 @@ describe('CoverSlotReconciler on real files', () => {
     await audio(tagged[0]!.absolutePath, { width: 300, height: 300 });
     repository.setFiles(bookId, tagged);
     await reconciler.reconcile(bookId, { filesChanged: true });
-    expect(shapeOf(bookId, 'audio')).toBe('embedded:300x300');
+    expect(shapeOf(bookId, 'audio')).toBe('folder_image:500x500');
   });
 
   it('converts a legacy root cover before filling, so the old art is not stranded', async () => {

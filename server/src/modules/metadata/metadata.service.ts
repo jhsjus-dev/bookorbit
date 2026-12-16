@@ -388,6 +388,22 @@ export class MetadataService {
         );
         return false;
       }
+      if (options.userChosen !== true) {
+        const slots = await this.coverStore.slotsFor([bookId]);
+        const currentSlot = slots.get(bookId)?.find(
+          (slot) => slot.medium === medium && slot.dormantSince === null,
+        );
+        if (
+          currentSlot?.source === 'custom' ||
+          (currentSlot?.source === 'extracted' && currentSlot.origin === 'folder_image')
+        ) {
+          this.logger.debug(
+            `[${event}] [end] bookId=${bookId} medium=${medium} saved=false preserved=true - existing cover preserved`,
+          );
+          return false;
+        }
+      }
+
       const slotFilled = checkShape ? await this.coverStore.hasActiveSlot(bookId, medium) : false;
 
       let lastResort: Buffer | null = null;

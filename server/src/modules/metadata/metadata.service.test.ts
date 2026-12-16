@@ -727,9 +727,12 @@ describe('MetadataService', () => {
       return fetchMock;
     }
 
-    function makeStore(slotFilled: boolean) {
+    function makeStore(slotFilled: boolean, currentSlot?: { medium: 'ebook' | 'audio'; source: string; origin: string | null; dormantSince: null }) {
       return {
         hasActiveSlot: vi.fn().mockResolvedValue(slotFilled),
+        slotsFor: vi.fn().mockResolvedValue(
+          new Map(currentSlot ? [[9, [currentSlot]]] : []),
+        ),
         saveExtracted: vi.fn().mockResolvedValue(true),
       };
     }
@@ -811,6 +814,27 @@ describe('MetadataService', () => {
       ).resolves.toBe(false);
 
       expect(fetchMock).toHaveBeenCalledTimes(3);
+    });
+
+    it.each([
+      { source: 'custom', origin: null, label: 'custom cover' },
+      { source: 'extracted', origin: 'folder_image', label: 'folder cover' },
+    ])('preserves an existing $label from automatic provider downloads', async ({ source, origin }) => {
+      const coverStore = makeStore(true, {
+        medium: 'ebook',
+        source,
+        origin,
+        dormantSince: null,
+      });
+      const service = makeService(makeDb().db, undefined, { coverStore });
+      const fetchMock = serve({});
+
+      await expect(
+        service.downloadAndSaveCover([{ url: 'https://img.example/cover.jpg' }], 9, 'ebook'),
+      ).resolves.toBe(false);
+
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(coverStore.saveExtracted).not.toHaveBeenCalled();
     });
 
     it('saves a cover the user picked whatever its shape', async () => {
