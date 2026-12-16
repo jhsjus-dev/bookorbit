@@ -2245,22 +2245,22 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
   });
 
   it('returns default sort when sort array is empty', () => {
-    expect(collapseOrderBy([], 1)).toBe('sort_title ASC NULLS LAST, r.id ASC');
+    expect(collapseOrderBy([], 1)).toBe('sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('returns default sort when all directions are invalid', () => {
     const result = collapseOrderBy([{ field: 'title', dir: 'invalid' as never }], 1);
-    expect(result).toBe('sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toBe('sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('generates sort_title for title field', () => {
-    expect(collapseOrderBy([{ field: 'title', dir: 'asc' }], 1)).toBe('sort_title ASC NULLS LAST, r.id ASC');
-    expect(collapseOrderBy([{ field: 'title', dir: 'desc' }], 1)).toBe('sort_title DESC NULLS LAST, r.id ASC');
+    expect(collapseOrderBy([{ field: 'title', dir: 'asc' }], 1)).toBe('sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
+    expect(collapseOrderBy([{ field: 'title', dir: 'desc' }], 1)).toBe('sort_title COLLATE "bookorbit_numeric" DESC NULLS LAST, r.id ASC');
   });
 
   it('orders series stacks before standalone books, then by title, in both directions', () => {
-    expect(collapseOrderBy([{ field: 'series', dir: 'asc' }], 1)).toBe('sort_series ASC NULLS LAST, sort_title ASC NULLS LAST, r.id ASC');
-    expect(collapseOrderBy([{ field: 'series', dir: 'desc' }], 1)).toBe('sort_series DESC NULLS LAST, sort_title DESC NULLS LAST, r.id ASC');
+    expect(collapseOrderBy([{ field: 'series', dir: 'asc' }], 1)).toBe('sort_series COLLATE "bookorbit_numeric" ASC NULLS LAST, sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
+    expect(collapseOrderBy([{ field: 'series', dir: 'desc' }], 1)).toBe('sort_series COLLATE "bookorbit_numeric" DESC NULLS LAST, sort_title COLLATE "bookorbit_numeric" DESC NULLS LAST, r.id ASC');
   });
 
   it('generates sort_added_at for addedAt field', () => {
@@ -2276,7 +2276,7 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
     const result = collapseOrderBy([{ field: 'seriesIndex', dir: 'asc' }], 1);
     expect(result).toContain("split_part(series_index::text, '.', 1)::numeric");
     expect(result).toContain('series_index COLLATE "C" ASC NULLS LAST');
-    expect(result).toContain('sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toContain('sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('does not add sort_title fallback when series field is already in sort', () => {
@@ -2288,7 +2288,7 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
       1,
     );
     expect(result).toContain("split_part(series_index::text, '.', 1)::numeric");
-    expect(result).toContain('series_index COLLATE "C" ASC NULLS LAST, sort_series ASC NULLS LAST, sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toContain('series_index COLLATE "C" ASC NULLS LAST, sort_series COLLATE "bookorbit_numeric" ASC NULLS LAST, sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('generates user-scoped subquery for readProgress', () => {
@@ -2358,7 +2358,7 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
   });
 
   it.each(SORT_FIELDS.filter((field) => field !== 'relevance'))('honours the %s browse sort instead of falling back to title', (field) => {
-    expect(collapseOrderBy([{ field, dir: 'desc' }], 1)).not.toBe('sort_title ASC NULLS LAST, r.id ASC');
+    expect(collapseOrderBy([{ field, dir: 'desc' }], 1)).not.toBe('sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('generates fileSize sort using the primary file', () => {
@@ -2396,12 +2396,12 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
       ],
       1,
     );
-    expect(result).toBe('sort_added_at DESC NULLS LAST, sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toBe('sort_added_at DESC NULLS LAST, sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('skips unrecognised sort fields silently', () => {
     const result = collapseOrderBy([{ field: 'unknownField' as never, dir: 'asc' }], 1);
-    expect(result).toBe('sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toBe('sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('generates a custom metadata sort against the representative row', () => {
@@ -2413,12 +2413,12 @@ describe('BookQueryBuilder.buildCollapseOrderBy', () => {
 
   it('skips custom metadata sorts whose field no longer resolves', () => {
     const result = collapseOrderBy([{ field: 'custom:12', dir: 'desc' }], 1, new Map());
-    expect(result).toBe('sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toBe('sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('does not inline a malformed custom field reference', () => {
     const result = collapseOrderBy([{ field: 'custom:1; DROP TABLE books' as never, dir: 'asc' }], 1, new Map([[1, 'text']]));
-    expect(result).toBe('sort_title ASC NULLS LAST, r.id ASC');
+    expect(result).toBe('sort_title COLLATE "bookorbit_numeric" ASC NULLS LAST, r.id ASC');
   });
 
   it('generates readStatus sort using subquery', () => {
