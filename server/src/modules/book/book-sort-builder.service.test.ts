@@ -29,14 +29,14 @@ describe('BookSortBuilder', () => {
     const result = service.build([]);
 
     expect(result).toHaveLength(2);
-    expect(result[0]).toMatchObject({ type: 'sql', text: ' ASC NULLS LAST' });
+    expect(result[0]).toMatchObject({ type: 'sql', text: ' COLLATE "bookorbit_numeric" ASC NULLS LAST' });
   });
 
   it('still falls back to title for an empty sort inside a collection query', () => {
     const result = service.build([], 7, undefined, { defaultCollectionId: 42 });
 
     expect(result).toHaveLength(2);
-    expect(result[0]).toMatchObject({ type: 'sql', text: ' ASC NULLS LAST' });
+    expect(result[0]).toMatchObject({ type: 'sql', text: ' COLLATE "bookorbit_numeric" ASC NULLS LAST' });
     expect(result[0]?.values).not.toContain(42);
   });
 
@@ -97,7 +97,7 @@ describe('BookSortBuilder', () => {
 
     expect(result).toHaveLength(3);
     expect(result[0]).toMatchObject({ type: 'sql' });
-    expect(result[1]).toMatchObject({ type: 'sql', text: ' ASC NULLS LAST' });
+    expect(result[1]).toMatchObject({ type: 'sql', text: ' COLLATE "bookorbit_numeric" ASC NULLS LAST' });
     expect(raw).toHaveBeenCalledWith('DESC');
   });
 

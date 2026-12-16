@@ -81,7 +81,7 @@ export class BookSortBuilder {
       if (!D) continue;
       this.appendField(result, field, D, sort, userId, customFieldTypes, context);
     }
-    if (result.length === 0) result.push(sql`${bookMetadata.title} ASC NULLS LAST`);
+    if (result.length === 0) result.push(sql`${bookMetadata.title} COLLATE "bookorbit_numeric" ASC NULLS LAST`);
     result.push(sql`${books.id} ASC`);
     return result;
   }
@@ -111,11 +111,17 @@ export class BookSortBuilder {
     }
 
     switch (field) {
+      case 'title':
+        result.push(sql`${bookMetadata.title} COLLATE "bookorbit_numeric" ${sql.raw(D)} NULLS LAST`);
+        break;
+      case 'series':
+        result.push(sql`${bookMetadata.seriesName} COLLATE "bookorbit_numeric" ${sql.raw(D)} NULLS LAST`);
+        break;
       case 'relevance': {
         const q = context?.query?.trim();
         if (!q) throw new BadRequestException('relevance sort requires a non-empty search query');
         result.push(sql`${this.buildRelevanceScore(q)} ${sql.raw(D)}`);
-        result.push(sql`${bookMetadata.title} ASC NULLS LAST`);
+        result.push(sql`${bookMetadata.title} COLLATE "bookorbit_numeric" ASC NULLS LAST`);
         break;
       }
       case 'author':
@@ -195,7 +201,7 @@ export class BookSortBuilder {
       case 'seriesIndex':
         result.push(...seriesIndexOrderBy(bookMetadata, D));
         if (!allSorts.some((s) => s.field === 'series')) {
-          result.push(sql`${bookMetadata.seriesName} ${sql.raw(D)} NULLS LAST`);
+          result.push(sql`${bookMetadata.seriesName} COLLATE "bookorbit_numeric" ${sql.raw(D)} NULLS LAST`);
         }
         break;
       case 'format':

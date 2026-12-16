@@ -865,7 +865,10 @@ export class SeriesRepository {
 
     switch (sort) {
       case 'title':
-        return [dir(bookMetadata.title), asc(books.id)];
+        return [
+          sql`${bookMetadata.title} COLLATE "bookorbit_numeric" ${sql.raw(order === 'asc' ? 'ASC' : 'DESC')} NULLS LAST`,
+          asc(books.id),
+        ];
       case 'addedAt':
         return [dir(books.addedAt), asc(books.id)];
       case 'publishedDate':
