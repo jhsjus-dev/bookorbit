@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest'
 
-import { COMPACT_MAX_SHELF_ROWS, MAX_SHELF_ROWS, chunkIntoBands, effectiveShelfRows, normalizeShelfRows, shelfBookLimit } from './shelf-rows'
+import { COMPACT_MAX_SHELF_ROWS, MAX_SHELF_ROWS, chunkIntoBands, chunkIntoBandsByWidth, effectiveShelfRows, normalizeShelfRows, shelfBookLimit } from './shelf-rows'
 
 describe('normalizeShelfRows', () => {
   it.each([

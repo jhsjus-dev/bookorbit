@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, useAttrs } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { breakpointsTailwind, useBreakpoints } from '@vueuse/core'
+import { breakpointsTailwind, useBreakpoints, useResizeObserver } from '@vueuse/core'
 import { Aperture, BookMarked, BookmarkPlus, ChevronLeft, ChevronRight, Headphones, ListOrdered, RefreshCw, Shuffle, Sparkles } from '@lucide/vue'
 
 import type { BookCard, ConcreteBookMediaKind, CoverAspectRatio, ScrollerType } from '@bookorbit/types'
@@ -12,7 +12,7 @@ import DeleteBookDialog from '@/features/book/components/DeleteBookDialog.vue'
 import { useDashboardScroller } from '../composables/useDashboardScroller'
 import { useDeleteBook } from '@/features/book/composables/useDeleteBook'
 import { cardMediaView } from '@/features/book/lib/card-media'
-import { MIN_SHELF_ROWS, chunkIntoBands, effectiveShelfRows, shelfBookLimit } from '../lib/shelf-rows'
+import { MIN_SHELF_ROWS, chunkIntoBandsByWidth, effectiveShelfRows, shelfBookLimit } from '../lib/shelf-rows'
 
 defineOptions({
   inheritAttrs: false,
@@ -42,9 +42,22 @@ const { books, loading, error, refresh } = useDashboardScroller(
   props.smartScopeId,
 )
 
-const bands = computed(() => chunkIntoBands(books.value, shelfRows.value))
-
 const scrollEl = ref<HTMLElement | null>(null)
+const availableShelfWidth = ref(0)
+
+useResizeObserver(scrollEl, ([entry]) => {
+  availableShelfWidth.value = entry?.contentRect.width ?? 0
+})
+
+const bands = computed(() =>
+  chunkIntoBandsByWidth(
+    books.value,
+    shelfRows.value,
+    availableShelfWidth.value,
+    (book) => (book.coverAspectRatio === '1/1' ? 150 : 120),
+    20,
+  ),
+)
 
 function scrollBy(delta: number) {
   scrollEl.value?.scrollBy({ left: delta, behavior: 'smooth' })

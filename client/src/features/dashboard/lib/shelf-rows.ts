@@ -38,3 +38,27 @@ export function chunkIntoBands<T>(items: readonly T[], rows: number): T[][] {
   }
   return bands
 }
+
+export function chunkIntoBandsByWidth<T>(
+  items: readonly T[],
+  rows: number,
+  availableWidth: number,
+  getItemWidth: (item: T) => number,
+  gap = 20,
+): T[][] {
+  const maxRows = normalizeShelfRows(rows)
+  if (items.length === 0) return []
+  if (!Number.isFinite(availableWidth) || availableWidth <= 0) return chunkIntoBands(items, maxRows)
+  const bands: T[][] = [[]]
+  let usedWidth = 0
+  for (const item of items) {
+    const itemWidth = Math.max(0, getItemWidth(item))
+    const currentBand = bands[bands.length - 1]!
+    const nextWidth = currentBand.length === 0 ? itemWidth : usedWidth + gap + itemWidth
+    if (currentBand.length > 0 && nextWidth > availableWidth && bands.length < maxRows) {
+      bands.push([item]); usedWidth = itemWidth; continue
+    }
+    currentBand.push(item); usedWidth = nextWidth
+  }
+  return bands.filter((band) => band.length > 0)
+}
