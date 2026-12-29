@@ -10,6 +10,7 @@ import requests
 import lxml.html
 
 from yes24_provider import MetaRecord, MetaSourceInfo, Metadata, log
+from common import ProviderError, SearchOptions, clean_authors, clean_text, extract_isbns, get, parallel_map, split_subtitle
 
 
 _HEADERS = {
@@ -222,7 +223,7 @@ def _series_info(book):
     return series or None, index
 
 
-def _rating(book) -> Optional[int]:
+def _rating(book) -> Optional[float]:
     value = book.get("aggregateRating")
     if not isinstance(value, dict):
         return None
@@ -232,9 +233,37 @@ def _rating(book) -> Optional[int]:
         # Aladin ratings are commonly on a 10-point scale.
         if score > 5:
             score /= 2
-        return max(0, min(5, int(score)))
+        return max(0.0, min(5.0, score))
     except (TypeError, ValueError):
         return None
+
+
+def _rating_count(book):
+    value = book.get("aggregateRating")
+    if isinstance(value, dict):
+        try:
+            return int(value.get("ratingCount") or value.get("reviewCount"))
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _page_count(doc, book):
+    for item in [book] + _work_examples(book):
+        try:
+            if item.get("numberOfPages"):
+                return int(item["numberOfPages"])
+        except (TypeError, ValueError):
+            pass
+    match = re.search(r"([0-9,]+)\s*쪽", doc.text_content())
+    return int(match.group(1).replace(",", "")) if match else None
+
+
+def _subtitle(doc, book, title):
+    value = book.get("alternativeHeadline") or book.get("subtitle")
+    if value:
+        return clean_text(value)
+    return split_subtitle(title)[1]
 
 
 class Aladin(Metadata):
@@ -242,89 +271,64 @@ class Aladin(Metadata):
     __id__ = "Aladin"
 
     SEARCH_TARGET = "Book"
-    SEARCH_TIMEOUT = 20
-    DETAIL_TIMEOUT = 15
-    MAX_RESULTS = 12
+    SEARCH_TIMEOUT = 7
+    DETAIL_TIMEOUT = 6
+    MAX_RESULTS = 24
 
-    def search(
-        self, query: str, generic_cover: str = "", locale: str = "ko"
-    ) -> Optional[List[MetaRecord]]:
-        results = []
-
+    def search(self, query: str, generic_cover: str = "", locale: str = "ko",
+               limit: int = 10, options: Optional[SearchOptions] = None) -> List[MetaRecord]:
         if not self.active or not query.strip():
-            return results
-
-        try:
-            response = requests.get(
-                SEARCH_URL,
-                params={
-                    "SearchTarget": self.SEARCH_TARGET,
-                    "SearchWord": query.strip(),
-                },
-                headers=_HEADERS,
-                timeout=self.SEARCH_TIMEOUT,
-            )
-            response.raise_for_status()
-            doc = lxml.html.fromstring(response.content)
-
-            # Read individual result blocks, not surrounding script/layout rows.
-            candidates = []
-            for block in doc.xpath(
-                '//div[contains(concat(" ", normalize-space(@class), " "), '
-                '" ss_book_list ")]'
-            ):
-                # Use this result block only; its table row may contain other books.
-                row_text = _text(block)
-
-                if self.SEARCH_TARGET == "Book":
-                    if "[국내도서]" not in row_text:
-                        continue
-                    if "[세트]" in row_text:
-                        continue
-                else:
-                    if "오디오북" in row_text:
-                        continue
-                    if "[전자책]" not in row_text:
-                        continue
-
-                # The first product link is the primary item for this result.
-                for anchor in block.xpath('.//a[contains(@href,"ItemId=")]'):
-                    item_id = _product_id(anchor.get("href", ""))
-                    if item_id:
-                        candidates.append((item_id, row_text))
-                        break
-
-            seen = set()
-            unique = []
-            for item_id, row_text in candidates:
-                if item_id not in seen:
-                    seen.add(item_id)
-                    unique.append((item_id, row_text))
-                if len(unique) >= self.MAX_RESULTS:
+            return []
+        options = options or SearchOptions(limit=limit)
+        response = get(SEARCH_URL, provider=self.__name__, timeout=options.remaining(self.SEARCH_TIMEOUT),
+                       headers=_HEADERS,
+                       params={"SearchTarget": self.SEARCH_TARGET, "SearchWord": query.strip()})
+        doc = lxml.html.fromstring(response.content)
+        candidates = []
+        for block in doc.xpath('//div[contains(concat(" ", normalize-space(@class), " "), " ss_book_list ")]'):
+            row_text = _text(block)
+            if self.SEARCH_TARGET == "Book":
+                # Foreign editions and sets are valid metadata candidates; ranking demotes sets
+                # when a single volume was requested instead of hiding them entirely.
+                if any(label in row_text for label in ("[음반]", "[DVD]", "[블루레이]")):
+                    continue
+            else:
+                if "오디오북" in row_text:
+                    continue
+            for anchor in block.xpath('.//a[contains(@href,"ItemId=")]'):
+                item_id = _product_id(anchor.get("href", ""))
+                if item_id:
+                    candidates.append((item_id, row_text))
                     break
+        seen, unique = set(), []
+        for item_id, row_text in candidates:
+            if item_id not in seen:
+                seen.add(item_id); unique.append((item_id, row_text))
+            if len(unique) >= self.MAX_RESULTS:
+                break
+        detail_limit = min(len(unique), max(limit, 8) if query.replace("-", "").isdigit() else limit)
+        records, partial = parallel_map(
+            unique[:detail_limit],
+            lambda pair: self._fetch_book(pair[0], pair[1], generic_cover, options),
+            max_workers=6, deadline=options.deadline)
+        for record in records:
+            record.partial = partial
+        return records
 
-            for item_id, row_text in unique:
-                record = self._fetch_book(item_id, row_text, generic_cover)
-                if record:
-                    results.append(record)
+    def lookup(self, provider_id: str, options: Optional[SearchOptions] = None):
+        item_id = re.sub(r"\D", "", str(provider_id))
+        if not item_id:
+            return None
+        return self._fetch_book(item_id, "", "", options or SearchOptions(limit=1), raise_missing=True)
 
-        except requests.RequestException as exc:
-            log.warning(f"Aladin search request failed: {exc}")
-        except Exception as exc:
-            log.error_or_exception(f"Aladin search failed: {exc}")
-
-        return results
-
-    def _fetch_book(
-        self, item_id: str, row_text: str, generic_cover: str
-    ) -> Optional[MetaRecord]:
+    def _fetch_book(self, item_id: str, row_text: str, generic_cover: str,
+                    options: Optional[SearchOptions] = None,
+                    raise_missing: bool = False) -> Optional[MetaRecord]:
+        options = options or SearchOptions(limit=1)
         url = f"{DETAIL_URL}?ItemId={item_id}"
-
         try:
-            response = requests.get(
-                url, headers=_HEADERS, timeout=self.DETAIL_TIMEOUT
-            )
-            response.raise_for_status()
+            response = get(url, provider=self.__name__, headers=_HEADERS,
+                           timeout=options.remaining(self.DETAIL_TIMEOUT))
             doc = lxml.html.fromstring(response.content)
 
             book = _book_data(doc)
@@ -337,7 +341,7 @@ class Aladin(Metadata):
             if not title:
                 return None
 
-            authors = _person_names(book.get("author"))
+            authors = clean_authors(_person_names(book.get("author")))
             publisher = _publisher_name(book.get("publisher"))
             isbn = _isbn(doc, book)
             cover = _cover(doc, book) or generic_cover
@@ -348,9 +352,11 @@ class Aladin(Metadata):
 
             series, series_index = _series_info(book)
 
+            main_title, _ = split_subtitle(title)
             return MetaRecord(
-                id=None,
-                title=title,
+                id=item_id,
+                title=main_title,
+                subtitle=_subtitle(doc, book, title),
                 authors=authors,
                 source=MetaSourceInfo(
                     id=self.__id__,
@@ -363,6 +369,9 @@ class Aladin(Metadata):
                 publisher=publisher,
                 publishedDate=_published_date(book, row_text),
                 rating=_rating(book),
+                rating_count=_rating_count(book),
+                page_count=_page_count(doc, book),
+                format="ebook" if self.SEARCH_TARGET == "EBook" else "book",
                 tags=_tags(book),
                 series=series,
                 series_index=series_index,
@@ -370,12 +379,15 @@ class Aladin(Metadata):
                 languages=["한국어"],
             )
 
-        except requests.RequestException as exc:
-            log.warning(f"Aladin item {item_id} request failed: {exc}")
+        except ProviderError:
+            if raise_missing:
+                raise
+            return None
         except Exception as exc:
-            log.error_or_exception(f"Aladin item {item_id} parse failed: {exc}")
-
-        return None
+            log.warning(f"Aladin item {item_id} parse failed: {exc.__class__.__name__}")
+            if raise_missing:
+                raise ProviderError("Aladin detail parse failed") from exc
+            return None
 
 
 class AladinEbook(Aladin):

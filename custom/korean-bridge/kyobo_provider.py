@@ -1,13 +1,14 @@
 import re
 from datetime import datetime
 from typing import List, Optional
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 import requests
 import lxml.html
 
 import logging
 from yes24_provider import MetaRecord, MetaSourceInfo, Metadata
+from common import ProviderError, SearchOptions, clean_authors, clean_text, extract_isbns, get, split_subtitle
 
 log = logging.getLogger("kyobo")
 
@@ -37,6 +38,10 @@ def _clean_title(title):
     return re.sub(r"\s+", " ", title).strip()
 
 
+def urlsplit_path(url):
+    return urlsplit(url).path.strip("/")
+
+
 def _parse_date(value):
     match = re.search(r"(\d{4})년\s*(\d{1,2})월\s*(\d{1,2})일", value)
     if not match:
@@ -56,26 +61,18 @@ class Kyobo(Metadata):
     __id__ = "Kyobo"
 
     SEARCH_URL = f"{BASE_URL}/search"
-    TIMEOUT = 25
+    TIMEOUT = 7
 
-    def search(
-        self, query: str, generic_cover: str = "", locale: str = "ko"
-    ) -> Optional[List[MetaRecord]]:
+    def search(self, query: str, generic_cover: str = "", locale: str = "ko",
+               limit: int = 10, options: Optional[SearchOptions] = None) -> List[MetaRecord]:
         if not self.active or not query.strip():
             return []
-
+        options = options or SearchOptions(limit=limit)
         try:
-            response = requests.get(
-                self.SEARCH_URL,
-                params={"keyword": query},
-                headers=HEADERS,
-                timeout=self.TIMEOUT,
-            )
-            response.raise_for_status()
-
+            response = get(self.SEARCH_URL, provider=self.__name__, params={"keyword": query},
+                           headers=HEADERS, timeout=options.remaining(self.TIMEOUT))
             if not response.content:
-                log.warning("Kyobo returned an empty search response")
-                return []
+                raise ProviderError("Kyobo returned an empty search response")
 
             doc = lxml.html.fromstring(response.content.decode("utf-8"))
             items = doc.xpath(
@@ -113,11 +110,10 @@ class Kyobo(Metadata):
                     '" author ")]'
                 ):
                     name = " ".join(author.text_content().split())
-                    name = re.sub(
-                        r"\s*(저자\(글\)|저자|글|원작|그림/만화|역자|번역|감수|사진|편역|기획)\s*$",
-                        "",
-                        name,
-                    ).strip()
+                    context = " ".join(author.getparent().text_content().split()) if author.getparent() is not None else name
+                    if re.search(r"(역자|번역|감수|그림/만화|사진|편역|기획)", context) and not re.search(r"(저자|원작)", context):
+                        continue
+                    name = re.sub(r"\s*(저자\(글\)|저자|글|원작)\s*$", "", name).strip()
                     if name and name not in authors:
                         authors.append(name)
 
@@ -171,21 +167,27 @@ class Kyobo(Metadata):
 
                 rating = None
                 item_text = item.text_content()
+                rating_count = None
                 rating_match = re.search(
-                    r"(?<!\d)(10(?:\.0)?|[0-9]\.\d)\s*\(\s*\d+\s*\)",
+                    r"(?<!\d)(10(?:\.0)?|[0-9]\.\d)\s*\(\s*([0-9,]+)\s*\)",
                     item_text,
                 )
                 if rating_match:
                     try:
                         rating = float(rating_match.group(1))
+                        if rating > 5:
+                            rating /= 2
+                        rating_count = int(rating_match.group(2).replace(",", ""))
                     except ValueError:
                         pass
+                main_title, subtitle = split_subtitle(title)
 
                 results.append(
                     MetaRecord(
-                        id=None,
-                        title=title,
-                        authors=authors,
+                        id=urlsplit_path(url),
+                        title=main_title,
+                        subtitle=subtitle,
+                        authors=clean_authors(authors),
                         source=MetaSourceInfo(
                             id=self.__id__,
                             description=self.__name__,
@@ -197,15 +199,45 @@ class Kyobo(Metadata):
                         publisher=publisher,
                         publishedDate=published_date,
                         rating=rating,
+                        rating_count=rating_count,
+                        format="book",
                         tags=tags,
                         identifiers=identifiers,
                         languages=["ko"],
                     )
                 )
 
-            log.info("Kyobo returned %d results for %s", len(results), query)
-            return results
-
+            return results[:limit]
+        except ProviderError:
+            raise
         except Exception as exc:
-            log.error("Kyobo metadata search failed: %r", exc)
-            return []
+            raise ProviderError("Kyobo search parse failed") from exc
+
+    def lookup(self, provider_id: str, options: Optional[SearchOptions] = None):
+        path = str(provider_id).strip().lstrip("/")
+        if not path:
+            return None
+        url = path if path.startswith("http") else urljoin("https://product.kyobobook.co.kr/", path)
+        options = options or SearchOptions(limit=1)
+        response = get(url, provider=self.__name__, headers=HEADERS, timeout=options.remaining(self.TIMEOUT))
+        doc = lxml.html.fromstring(response.content)
+        def meta(prop):
+            values = doc.xpath(f'//meta[@property="{prop}"]/@content')
+            return clean_text(values[0]) if values else ""
+        body = clean_text(doc.text_content())
+        title = _clean_title(meta("og:title").split("|")[0])
+        if not title:
+            return None
+        main_title, subtitle = split_subtitle(title)
+        isbns = extract_isbns(body)
+        pages = re.search(r"([0-9,]+)\s*쪽", body)
+        rating = re.search(r"(?<!\d)(10(?:\.0)?|[0-9]\.\d)\s*\(([0-9,]+)\)", body)
+        date = _parse_date(body)
+        return MetaRecord(
+            id=urlsplit_path(url), title=main_title, subtitle=subtitle, authors=[],
+            source=MetaSourceInfo(id=self.__id__, description=self.__name__, link="https://www.kyobobook.co.kr/"),
+            url=url, cover=meta("og:image"), description=meta("og:description"),
+            publishedDate=date, rating=(float(rating.group(1)) / (2 if float(rating.group(1)) > 5 else 1)) if rating else None,
+            rating_count=int(rating.group(2).replace(",", "")) if rating else None,
+            page_count=int(pages.group(1).replace(",", "")) if pages else None,
+            identifiers={"isbn": isbns[0]} if isbns else {}, languages=["ko"], format="book")

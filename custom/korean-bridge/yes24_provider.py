@@ -8,6 +8,7 @@ from typing import List, Optional
 
 import requests
 import lxml.html
+from common import ProviderError, SearchOptions, clean_authors, get, parallel_map, split_subtitle
 
 import logging
 from dataclasses import dataclass, field
@@ -33,12 +34,18 @@ class MetaRecord:
     identifiers: Dict[str, Union[str, int]] = field(default_factory=dict)
     publisher: Optional[str] = None
     publishedDate: Optional[str] = None
-    rating: Optional[int] = 0
+    rating: Optional[float] = 0
     languages: Optional[List[str]] = field(default_factory=list)
     tags: Optional[List[str]] = field(default_factory=list)
     format: Optional[str] = None
     confidence_score: Optional[float] = None
     match_reason: Optional[str] = ""
+    subtitle: Optional[str] = None
+    page_count: Optional[int] = None
+    rating_count: Optional[int] = None
+    cover_width: Optional[int] = None
+    cover_height: Optional[int] = None
+    partial: bool = False
 
 class Metadata:
     def __init__(self):
@@ -141,8 +148,8 @@ def _parse_authors(doc) -> List[str]:
 
     people += [(name, '') for name in unassigned]
 
-    people.sort(key=lambda person: 0 if _is_author(person[1]) else 1)
-    return [name for name, _ in people]
+    authors = [name for name, role in people if _is_author(role)]
+    return clean_authors(authors or [name for name, _ in people])
 
 
 def _parse_published_date(doc) -> str:
@@ -163,7 +170,7 @@ def _parse_description(doc) -> str:
     return _inner_html(content if content is not None else element)
 
 
-def _parse_rating(doc) -> Optional[int]:
+def _parse_rating(doc) -> Optional[float]:
     element = _first(doc, _cls('span', 'gd_rating'))
     if element is None:
         return None
@@ -174,7 +181,7 @@ def _parse_rating(doc) -> Optional[int]:
         score = float(rating_text)
     except ValueError:
         return None
-    return max(0, min(5, int(score / 2)))
+    return max(0.0, min(5.0, score / 2 if score > 5 else score))
 
 
 def _parse_tags(doc) -> List[str]:
@@ -194,6 +201,22 @@ def _parse_isbn13(doc) -> str:
     return _text(doc, './/th[normalize-space(text())="ISBN13"]/following-sibling::td[1]')
 
 
+def _table_value(doc, label):
+    return _text(doc, f'.//th[contains(normalize-space(text()), "{label}")]/following-sibling::td[1]')
+
+
+def _parse_page_count(doc):
+    match = re.search(r"([0-9,]+)\s*쪽", _table_value(doc, "쪽수") or doc.text_content())
+    return int(match.group(1).replace(",", "")) if match else None
+
+
+def _parse_rating_count(doc):
+    element = _first(doc, _cls('span', 'gd_rating'))
+    text = element.text_content() if element is not None else ""
+    match = re.search(r"\(([0-9,]+)\)", text)
+    return int(match.group(1).replace(",", "")) if match else None
+
+
 class Yes24(Metadata):
     __name__ = "Yes24"
     __id__ = "Yes24"
@@ -202,65 +225,43 @@ class Yes24(Metadata):
     DOMAIN = "BOOK"
     PAGE_SIZE = 8
 
-    SEARCH_TIMEOUT = 30
-    DETAIL_TIMEOUT = 10
-    MAX_WORKERS = 8
+    SEARCH_TIMEOUT = 7
+    DETAIL_TIMEOUT = 6
+    MAX_WORKERS = 6
 
-    def search(
-        self, query: str, generic_cover: str = "", locale: str = "ko"
-    ) -> Optional[List[MetaRecord]]:
-        results = list()
+    def search(self, query: str, generic_cover: str = "", locale: str = "ko",
+               limit: int = 10, options: Optional[SearchOptions] = None) -> List[MetaRecord]:
+        if not self.active or not query.strip():
+            return []
+        options = options or SearchOptions(limit=limit)
+        response = get(f"{self.BASE_URL}/Search", provider=self.__name__,
+                       timeout=options.remaining(self.SEARCH_TIMEOUT),
+                       params={"domain": self.DOMAIN, "query": query, "page": 1,
+                               "size": max(8, min(24, limit * 2))})
+        doc = lxml.html.fromstring(response.text)
+        id_list = list(dict.fromkeys(str(v) for v in doc.xpath('//li[@data-goods-no]/@data-goods-no')))
+        # Detail only the candidates we may return; ISBN searches keep a wider net.
+        detail_limit = min(len(id_list), max(limit, 8) if query.replace("-", "").isdigit() else limit)
+        records, partial = parallel_map(
+            id_list[:detail_limit],
+            lambda goods_no: self._parse_search_result(goods_no, options),
+            max_workers=self.MAX_WORKERS, deadline=options.deadline)
+        for record in records:
+            record.partial = partial
+        return records
 
-        if self.active:
-            try:
-                log.debug(f"start searching {query} on yes24")
+    def lookup(self, provider_id: str, options: Optional[SearchOptions] = None):
+        goods_no = re.sub(r"\D", "", str(provider_id))
+        if not goods_no:
+            return None
+        return self._parse_search_result(goods_no, options or SearchOptions(limit=1), raise_missing=True)
 
-                response = _session().get(
-                    f"{self.BASE_URL}/Search",
-                    params={
-                        "domain": self.DOMAIN,
-                        "query": query,
-                        "page": 1,
-                        "size": self.PAGE_SIZE,
-                    },
-                    timeout=self.SEARCH_TIMEOUT,
-                )
-                response.raise_for_status()
-
-                doc = lxml.html.fromstring(response.text)
-                id_list = [str(goods_no)
-                           for goods_no in doc.xpath('//li[@data-goods-no]/@data-goods-no')]
-
-                results.extend(self._fetch_all(id_list))
-
-            except requests.RequestException as e:
-                log.warning(f"Yes24 search request failed: {e}")
-            except Exception as e:
-                log.error_or_exception(f"Yes24 search failed: {e}")
-
-        return results
-
-    def _fetch_all(self, id_list: List[str]) -> List[MetaRecord]:
-        results = list()
-        with concurrent.futures.ThreadPoolExecutor(max_workers=self.MAX_WORKERS) as executor:
-            futures = [executor.submit(self._parse_search_result, goods_no)
-                       for goods_no in id_list]
-            for goods_no, future in zip(id_list, futures):
-                try:
-                    result = future.result()
-                except Exception as e:
-                    log.error_or_exception(f"Unexpected error for goods {goods_no}: {e}")
-                    continue
-                if result:
-                    results.append(result)
-        return results
-
-    def _parse_search_result(self, goods_no: str) -> Optional[MetaRecord]:
+    def _parse_search_result(self, goods_no: str, options: Optional[SearchOptions] = None,
+                             raise_missing: bool = False) -> Optional[MetaRecord]:
+        options = options or SearchOptions(limit=1)
         try:
             url = f"{self.BASE_URL}/Goods/{goods_no}"
-
-            response = _session().get(url, timeout=self.DETAIL_TIMEOUT)
-            response.raise_for_status()
+            response = get(url, provider=self.__name__, timeout=options.remaining(self.DETAIL_TIMEOUT))
 
             doc = lxml.html.fromstring(_fix_close_br(response.text))
 
@@ -268,10 +269,16 @@ class Yes24(Metadata):
             isbn13 = _parse_isbn13(doc)
             if isbn13:
                 identifiers["isbn"] = isbn13
-
+            isbn10 = _table_value(doc, "ISBN10")
+            if isbn10:
+                identifiers["isbn10"] = isbn10
+            raw_title = _text(doc, _cls('h2', 'gd_name'))
+            title, subtitle = split_subtitle(raw_title)
+            subtitle = _text(doc, _cls('h3', 'gd_nameE')) or subtitle
             return MetaRecord(
-                id=None,
-                title=_text(doc, _cls('h2', 'gd_name')),
+                id=goods_no,
+                title=title,
+                subtitle=subtitle,
                 authors=_parse_authors(doc),
                 source=MetaSourceInfo(
                     id=self.__id__,
@@ -284,16 +291,22 @@ class Yes24(Metadata):
                 publisher=_text(doc, _cls('span', 'gd_pub')),
                 publishedDate=_parse_published_date(doc),
                 rating=_parse_rating(doc),
+                rating_count=_parse_rating_count(doc),
+                page_count=_parse_page_count(doc),
+                format="ebook" if self.DOMAIN == "EBOOK" else "book",
                 tags=_parse_tags(doc),
                 identifiers=identifiers,
                 languages=["한국어"]
             )
 
-        except requests.RequestException as e:
-            log.warning(f"Failed to fetch goods {goods_no} from yes24: {e}")
+        except ProviderError:
+            if raise_missing:
+                raise
             return None
         except Exception as e:
-            log.error_or_exception(f"Failed to parse goods {goods_no} from yes24: {e}")
+            log.warning(f"Failed to parse goods {goods_no} from yes24: {e.__class__.__name__}")
+            if raise_missing:
+                raise ProviderError("YES24 detail parse failed") from e
             return None
 
 
