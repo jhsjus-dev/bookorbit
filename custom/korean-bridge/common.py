@@ -321,6 +321,20 @@ def relevance_score(record, *, title: str = "", author: str = "", isbn: str = ""
     return score
 
 
+def title_match_score(record, title: str = "") -> float:
+    wanted_title, _ = split_subtitle(normalize_query_title(title))
+    record_main, _ = split_subtitle(normalize_query_title(getattr(record, "title", "") or ""))
+    a, b = _norm_compare(wanted_title), _norm_compare(record_main)
+    if not a or not b:
+        return 0.0
+    score = SequenceMatcher(None, a, b).ratio() * 120
+    if a == b:
+        score += 300
+    elif a in b or b in a:
+        score += 180
+    return score
+
+
 def rank_records(records: Sequence, **context) -> list:
     return sorted(records, key=lambda r: relevance_score(r, **context), reverse=True)
 

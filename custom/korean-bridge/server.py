@@ -30,6 +30,7 @@ from common import (
     query_variants,
     rank_records,
     relevance_score,
+    title_match_score,
     split_subtitle,
 )
 from kolisnet_provider import KolisNet
@@ -290,8 +291,10 @@ def _search_records(slug, provider, title, author, isbn, limit, options):
             records.extend(found)
             partial = partial or any(getattr(r, "partial", False) for r in found)
             best = max((relevance_score(r, title=title, author=author, isbn=isbn) for r in records), default=0)
-            # A merely related result should not block a cleaner fallback query.
-            if best >= 260 or isbn:
+            best_title = max((title_match_score(r, title) for r in records), default=0)
+            # Author/volume alone must not block a cleaner fallback query:
+            # same-author side works can score highly without matching title.
+            if isbn or (best >= 260 and best_title >= 180):
                 break
     if not records and errors and len(errors) == len(variants):
         raise errors[0]
