@@ -142,7 +142,6 @@ function matchesFormatSignature(bytes: Buffer, format: string, isComplete = true
   }
 }
 
-
 /** Recognises common text encodings while rejecting empty and binary-looking content. */
 function isTextContent(bytes: Buffer, isComplete: boolean): boolean {
   if (bytes.length === 0) return false;
@@ -165,8 +164,13 @@ function isTextContent(bytes: Buffer, isComplete: boolean): boolean {
 
   if (content.length === 0) return false;
 
-  const isReadableText = (text: string): boolean =>
-    !/[\u0000-\u0008\u000b\u000e-\u001f\u007f]/.test(text);
+  const isReadableText = (text: string): boolean => {
+    for (let index = 0; index < text.length; index += 1) {
+      const code = text.charCodeAt(index);
+      if (code <= 0x08 || code === 0x0b || (code >= 0x0e && code <= 0x1f) || code === 0x7f) return false;
+    }
+    return true;
+  };
 
   try {
     const decoder = new TextDecoder(encoding, { fatal: true });
