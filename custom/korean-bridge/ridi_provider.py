@@ -250,6 +250,16 @@ class Ridi(Metadata):
             partial = True
         if not title:
             return None
+        # RIDI sometimes puts the edition before the work: "개정판 | 개미 1".
+        if " | " in title:
+            left, right = [part.strip() for part in title.split(" | ", 1)]
+            if left in {"개정판", "증보판", "특별판", "합본판", "완전판"} and right:
+                title = f"{right} ({left})"
+                volume = re.search(r"^(.*?)\s+(\d+(?:\.\d+)?)\s*(?:권|화)?(?:\s*\([^)]*\))?$", title)
+                if volume and len(volume.group(1)) >= 2:
+                    series, series_index = volume.group(1).strip(), float(volume.group(2))
+                    if float(series_index).is_integer():
+                        series_index = int(series_index)
         main_title, subtitle = split_subtitle(title)
         return MetaRecord(
             id=book_id, title=main_title, subtitle=subtitle, authors=authors,

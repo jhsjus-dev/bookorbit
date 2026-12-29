@@ -302,9 +302,9 @@ def relevance_score(record, *, title: str = "", author: str = "", isbn: str = ""
         wanted_author = _norm_compare(author)
         authors = [_norm_compare(v) for v in getattr(record, "authors", []) or []]
         if wanted_author and any(wanted_author == v or wanted_author in v or v in wanted_author for v in authors):
-            score += 140
+            score += 220
         elif authors:
-            score -= 25
+            score -= 160
 
     published = str(getattr(record, "publishedDate", "") or "")
     if re.search(r"(?:19|20)\d{2}", published):

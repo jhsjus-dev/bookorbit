@@ -120,6 +120,15 @@ class Kyobo(Metadata):
                 author_info = _text(
                     item, './/div[contains(@class, "prod_author_info")]'
                 )
+                # The grouped author links lose per-person roles; author_info keeps
+                # them, e.g. "베르나르 베르베르 저자(글) · 이세욱 번역".
+                role_authors = []
+                for segment in re.split(r"\s*[·|]\s*", author_info or ""):
+                    match = re.match(r"^(.+?)\s+(?:저자(?:\(글\))?|글|작가)(?:\s|$)", segment.strip())
+                    if match:
+                        role_authors.extend(part.strip() for part in match.group(1).split(",") if part.strip())
+                if role_authors:
+                    authors = role_authors
 
                 publisher = ""
                 publisher_nodes = item.xpath(
