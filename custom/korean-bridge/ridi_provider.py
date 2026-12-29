@@ -21,7 +21,7 @@ import urllib.request
 
 import lxml.html
 
-from common import ProviderError, SearchOptions, clean_authors, clean_text, extract_isbns, parallel_map, split_subtitle
+from common import ProviderError, SearchOptions, clean_authors, clean_text, extract_isbns, normalize_query_title, parallel_map, split_subtitle
 from yes24_provider import MetaRecord, MetaSourceInfo, Metadata
 
 log = logging.getLogger("ridi")
@@ -135,10 +135,23 @@ class Ridi(Metadata):
         options = options or SearchOptions(limit=limit)
         page = _fetch(BASE_URL + "/search", params={"q": query}, timeout=options.remaining(self.TIMEOUT))
         candidates = parse_search_candidates(page)
+        # Search-page order can put same-author side works first. Pre-rank by
+        # candidate title and inspect a wider pool before the server ranks
+        # full records; otherwise the correct book may never be detailed.
+        wanted = re.sub(r"[^0-9a-z가-힣]+", "", normalize_query_title(query).casefold())
+        def candidate_score(candidate):
+            title = re.sub(r"[^0-9a-z가-힣]+", "", normalize_query_title(candidate[2]).casefold())
+            if wanted and title == wanted:
+                return 3
+            if wanted and (wanted in title or title in wanted):
+                return 2
+            return 1 if wanted and wanted[:2] in title else 0
+        candidates = sorted(candidates, key=lambda c: (-candidate_score(c), c[0]))
+        pool = candidates[:min(max(limit * 3, limit), 12)]
         records, partial = parallel_map(
-            candidates[:limit],
+            pool,
             lambda c: self._detail(c[1], c[2], generic_cover, options),
-            max_workers=1, deadline=options.deadline)
+            max_workers=3, deadline=options.deadline)
         for record in records:
             record.partial = record.partial or partial
         return records
