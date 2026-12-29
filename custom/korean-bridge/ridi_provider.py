@@ -138,7 +138,7 @@ class Ridi(Metadata):
         # Search-page order can put same-author side works first. Pre-rank by
         # candidate title and inspect a wider pool before the server ranks
         # full records; otherwise the correct book may never be detailed.
-        wanted = re.sub(r"[^0-9a-z가-힣]+", "", normalize_query_title(query).casefold())
+        wanted = re.sub(r"[^0-9a-z가-힣]+", "", normalize_query_title(getattr(options, "title", "") or query).casefold())
         def candidate_score(candidate):
             title = re.sub(r"[^0-9a-z가-힣]+", "", normalize_query_title(candidate[2]).casefold())
             if wanted and title == wanted:

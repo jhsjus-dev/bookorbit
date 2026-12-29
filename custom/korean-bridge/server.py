@@ -261,6 +261,7 @@ def _matches(slug, records, limit, options):
 
 
 def _search_records(slug, provider, title, author, isbn, limit, options):
+    options.title, options.author = title, author
     variants = query_variants(title, author, isbn)
     if not variants:
         raise ValueError("query, author or isbn is required")

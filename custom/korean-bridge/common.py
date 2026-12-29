@@ -38,6 +38,8 @@ class ProviderError(RuntimeError):
 class SearchOptions:
     limit: int = 10
     deadline: float = 0.0  # monotonic timestamp; 0 means provider default
+    title: str = ""
+    author: str = ""
 
     def remaining(self, cap: float) -> float:
         if not self.deadline:
